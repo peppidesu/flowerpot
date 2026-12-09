@@ -91,6 +91,44 @@ just run            # one process serves the API, the WebSocket and the SPA (wit
 
 or by hand: `cd backend && FLOWERPOT_STATIC_DIR=../frontend/dist ./target/release/flowerpot-backend`.
 
+## NixOS module
+
+The flake exports `nixosModules.default` (`services.flowerpot`): a hardened systemd service (dynamic user, state in
+`/var/lib/flowerpot`) running the packaged server with the bundled frontend and embedding model.
+
+```nix
+# flake.nix of your system
+inputs.flowerpot.url = "git+ssh://git@github.com/peppidesu/flowerpot";
+
+nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+  modules = [
+    flowerpot.nixosModules.default
+    {
+      services.flowerpot = {
+        enable = true;
+        # address = "127.0.0.1";  port = 3001;     # defaults: local only, put a reverse proxy in front
+        # openFirewall = true;                     # when listening on the network directly
+        # allowedOrigins = [ "https://retro.example.com" ];  # only if your proxy rewrites Host
+      };
+
+      # TLS + WebSockets through nginx (keeps the Host header, so no allowedOrigins needed):
+      services.nginx.virtualHosts."retro.example.com" = {
+        enableACME = true;
+        forceSSL = true;
+        locations."/" = {
+          proxyPass = "http://127.0.0.1:3001";
+          proxyWebsockets = true;
+          recommendedProxySettings = true;
+        };
+      };
+    }
+  ];
+};
+```
+
+Options: `enable`, `package`, `address`, `port`, `openFirewall`, `allowedOrigins`, `embedder` (`minilm` | `auto` |
+`hash`), `logLevel` (`RUST_LOG`), `environment` (extra variables). Logs: `journalctl -u flowerpot`.
+
 ## Tests
 
 ```sh
@@ -139,6 +177,7 @@ BASE=http://127.0.0.1:3001 PW_DIR=/tmp/pw CHROMIUM=$(which chromium) node script
 ```
 SPEC.md                    protocol, data model, genome contract
 flake.nix .envrc           Nix dev shell + server package (nix build / nix run)
+nix/module.nix             NixOS module: services.flowerpot
 justfile                   dev/build/test tasks (`just` lists them)
 backend/                   Rust crate flowerpot-backend (axum + rusqlite + candle)
   src/ws.rs hub.rs         WebSocket sessions, per-room broadcast, rate limits (limits.rs)

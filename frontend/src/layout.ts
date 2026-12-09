@@ -34,8 +34,11 @@ interface Candidate { x: number; y: number; rot: number; m: number; z: number; b
 
 const BOUQUET_BASE = 340; // plant height at scale 1
 const WEED_BASE = 215;
-/** Per-kind size factor inside the bouquet: flowers are the stars, seeds stay small. */
-const KIND_SIZE: Record<Kind, number> = { flower: 1.2, seed: 0.85, weed: 1 };
+/**
+ * Size factor per kind. A plant's size depends only on its kind (and later on its waters): every new flower starts
+ * at the same visual size, wherever the layout puts it. Flowers are the stars, seeds stay small.
+ */
+const KIND_SIZE: Record<Kind, number> = { flower: 1.3, seed: 0.7, weed: 0.9 };
 
 /** Stepped density levels: most additions keep earlier plants exactly where they are. */
 const BOUQUET_STEPS = [0, 4, 8, 14, 22, 34, 50, 70, 100, 150];
@@ -126,9 +129,8 @@ function overlapCost(cs: Circle[], placed: Circle[]): number {
   return cost;
 }
 
-function bouquetCandidates(slot: number, kind: Kind, mound: Mound): Candidate[] {
+function bouquetCandidates(slot: number, mound: Mound): Candidate[] {
   const out: Candidate[] = [];
-  const ms = kind === "seed" ? [0.7, 0.9] : [0.85, 1.0, 1.2];
   for (let iu = -7; iu <= 7; iu++) {
     const u = iu / 7.5;
     for (let iv = 0; iv <= 6; iv++) {
@@ -136,17 +138,13 @@ function bouquetCandidates(slot: number, kind: Kind, mound: Mound): Candidate[] 
       if (u * u + v * v > 1) continue;
       const jx = (hash01(`bx${slot}${iu}${iv}`) - 0.5) * 16;
       // Roots stand on the soil ring (a shallow ellipse), each with a little soil mound drawn at its base (see
-      // PlantNode). The bouquet's dome comes from HEIGHT: rows towards the back are a bit higher and taller.
+      // PlantNode). Rows towards the back stand a little higher; size never depends on the spot (see KIND_SIZE).
       const x = POT.cx + u * Math.min(mound.rx * 0.88, POT.soilRx - 60) + jx;
       const y = POT.soilY + 8 - v * POT.soilRy * 1.5 + Math.abs(u) * 3;
       for (let j = -1; j <= 1; j += 2) {
         const rot = u * 24 + j * 9;
-        for (const m0 of ms) {
-          const bias =
-            12 * v + 0.12 * Math.abs(x - POT.cx) + 25 * (m0 - 0.85) + hash01(`b${slot}${iu}${iv}${j}${m0}`) * 40;
-          const m = m0 * (1 + 0.8 * v);
-          out.push({ x, y, rot, m, z: 100 + Math.round((y - 250) / 2), bias });
-        }
+        const bias = 12 * v + 0.12 * Math.abs(x - POT.cx) + hash01(`b${slot}${iu}${iv}${j}`) * 40;
+        out.push({ x, y, rot, m: 1, z: 100 + Math.round((y - 250) / 2), bias });
       }
     }
   }
@@ -163,7 +161,7 @@ function weedCandidates(slot: number): Candidate[] {
           x: POT.cx + side * (POT.soilRx - 50 + k * 14),
           y: POT.soilY + 6 + k * 3,
           rot: side * (38 + j * 16),
-          m: 0.85,
+          m: 1,
           z: 90,
           bias: hash01(`we${slot}${side}${k}${j}`) * 70 - 20,
         });
@@ -183,7 +181,7 @@ function weedCandidates(slot: number): Candidate[] {
           x: bx + (jitter - 0.5) * 24,
           y: by,
           rot: side * 5 + (hash01(`wr${slot}${side}${ix}${iy}`) - 0.5) * 14,
-          m: 0.78 + 0.26 * (iy / 3),
+          m: 1,
           z: 700 + iy * 10,
           bias: Math.abs(bx - POT.cx) * 0.45 + jitter * 70,
         });
@@ -224,7 +222,7 @@ function place(it: LayoutItem, t: Tiers, grid: CircleGrid, extra: Circle[]): { p
   const b = plantBounds(it.kind, it.genome);
   const aspect = b.height > 0 ? b.width / b.height : 0.8;
   const unit = (isWeed ? WEED_BASE * t.sWeed : BOUQUET_BASE * t.sBouquet) * KIND_SIZE[it.kind];
-  const cands = isWeed ? weedCandidates(it.slot) : bouquetCandidates(it.slot, it.kind, t.mound);
+  const cands = isWeed ? weedCandidates(it.slot) : bouquetCandidates(it.slot, t.mound);
 
   let best: Candidate = cands[0];
   let bestCost = Infinity;

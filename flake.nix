@@ -122,6 +122,12 @@
         }
       );
 
+      # NixOS service: `imports = [ flowerpot.nixosModules.default ]; services.flowerpot.enable = true;`
+      nixosModules = {
+        flowerpot = import ./nix/module.nix { inherit self; };
+        default = self.nixosModules.flowerpot;
+      };
+
       apps = forAllSystems (pkgs: {
         default = {
           type = "app";
