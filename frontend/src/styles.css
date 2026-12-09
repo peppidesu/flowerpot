@@ -217,9 +217,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .plantBtn:focus-visible .pop { filter: drop-shadow(0 0 0 var(--ink)) drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff); }
 .pop { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; }
 .sway { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; animation: sway 5s ease-in-out infinite alternate; }
-.plantBtn:hover .pop, .plantBtn:focus-visible .pop { animation: hoverPop 0.5s var(--bounce) both; }
+/* Hover never interrupts the spawn pop: a growing plant's lines move in and out under a still pointer, and
+   swapping animations on every hover change restarted the pop from zero (the plant flickered and bounced). */
+.plantBtn:not(.fresh):hover .pop, .plantBtn:not(.fresh):focus-visible .pop { animation: hoverPop 0.5s var(--bounce) both; }
 .plantBtn.fresh .pop { animation: spawnPop 1.5s both; }
-.plantBtn:hover.fresh .pop { animation: hoverPop 0.5s var(--bounce) both; }
 
 .puff { position: absolute; left: 0; top: 0; pointer-events: none; }
 .puff i { position: absolute; left: 0; top: 0; width: var(--sz); height: var(--sz); margin: calc(var(--sz) / -2); border-radius: 50%; background: #7a5238; border: 3px solid var(--ink); opacity: 0; animation: puff 0.9s ease-out both; }
