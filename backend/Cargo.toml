@@ -1,0 +1,34 @@
+[package]
+name = "flowerpot-backend"
+version = "0.1.0"
+edition = "2024"
+default-run = "flowerpot-backend"
+description = "Backend for Flowerpot, a doodly multiplayer retrospective board"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+# Real embedding model: pure-Rust BERT inference (no onnxruntime, works on NixOS out of the box).
+candle-core = "0.9"
+candle-nn = "0.9"
+candle-transformers = "0.9"
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+ureq = "3"
+
+[dev-dependencies]
+tokio-tungstenite = "0.27"
+tempfile = "3"
+
+# Neural inference in an unoptimised build is painfully slow; optimise the heavy deps even in dev/test.
+[profile.dev.package."*"]
+opt-level = 2
