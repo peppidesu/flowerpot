@@ -23,11 +23,14 @@ The binding protocol/data contract is [`SPEC.md`](SPEC.md).
    **Mark me done** when finished. The top bar shows who is done (a check on their avatar) and a `3/5 done` count.
 2. **Lock.** The room owner (whoever opened the room first; shown with a crown) presses **Lock the board** when
    everyone is done, or sooner. Nobody can add notes while it's locked.
-3. **Present.** The owner presses **Present notes** and walks through them (flowers, then weeds, then seeds, or
-   by clicking a plant). Everyone sees the same note enlarged, the rest of the garden dims, and a dotted line points
-   at the plant, so the whole team is on the same page. Presenting is also where the owner can **Unlock**.
+3. **Present.** The owner presses **Present notes** and walks through them (weeds, then flowers, then seeds, or
+   by clicking a plant). Everyone sees the same note enlarged, the rest of the garden dims, and a pointer marks
+   the plant, so the whole team is on the same page. Presenting is also where the owner can **Unlock**.
 4. **Water.** Everyone has as many waters as there are plants, shown as `4/6 left`. Spend them on the notes that matter
    most to you: several on one plant is fine, but not on your own notes. Plants grow with each water.
+
+**Edit and remove:** in the list, you can edit (text or kind) or remove your own notes until the board is locked; the owner
+can remove any note at any time. Waters on a note that is edited or removed go back to the people who cast them.
 
 A plain **list of every note** sits beside the pot (flowers, weeds, seeds), each with its author and water count:
 hover or click a note to show it on the pot, water it with the drop button once the board is locked, and (as owner,

@@ -24,6 +24,8 @@ pub enum DbError {
     NoSuchPlant,
     #[error("own plant")]
     OwnPlant,
+    #[error("not your note")]
+    NotAllowed,
     #[error("no water left")]
     NoWaterLeft { budget: u32 },
     #[error("corrupt row: {0}")]
@@ -230,6 +232,87 @@ impl Db {
         .await
     }
 
+    /// How many waters `uid` has spent in a room.
+    pub async fn water_used_of(&self, room: &str, uid: &str) -> Result<u32, DbError> {
+        let (room, uid) = (room.to_owned(), uid.to_owned());
+        self.run(move |c| water_used(c, &room, &uid)).await
+    }
+
+    /// The author rewrites their own note, only while the board is unlocked. The genome is recomputed by the
+    /// caller; waters on the note are cleared (they voted for the old text) and the voters' budgets refunded.
+    /// Returns the updated plant and the uids to refund.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn edit_plant(
+        &self,
+        room: &str,
+        plant_id: &str,
+        uid: &str,
+        kind: Kind,
+        text: String,
+        genome: Vec<f32>,
+        embedding: Vec<f32>,
+    ) -> Result<(Plant, Vec<String>), DbError> {
+        let (room, id, uid) = (room.to_owned(), plant_id.to_owned(), uid.to_owned());
+        self.run(move |c| {
+            let tx = c.transaction()?;
+            let locked: bool = tx.query_row("SELECT locked FROM rooms WHERE slug = ?1", params![room], |r| r.get(0))?;
+            if locked {
+                return Err(DbError::Locked);
+            }
+            let author: Option<String> = tx
+                .query_row("SELECT author_uid FROM plants WHERE id = ?1 AND room = ?2", params![id, room], |r| r.get(0))
+                .optional()?
+                .ok_or(DbError::NoSuchPlant)?;
+            if author.as_deref() != Some(uid.as_str()) {
+                return Err(DbError::NotAllowed);
+            }
+            let refunded = refund_waters(&tx, &id)?;
+            let genome_json = serde_json::to_string(&genome).map_err(|e| DbError::Corrupt(e.to_string()))?;
+            tx.execute(
+                "UPDATE plants SET kind = ?2, text = ?3, genome = ?4, embedding = ?5, waters = 0 WHERE id = ?1",
+                params![id, kind.as_str(), text, genome_json, embedding_blob(&embedding)],
+            )?;
+            let plant = load_plants(&tx, &room)?.into_iter().find(|p| p.id == id).ok_or(DbError::NoSuchPlant)?;
+            tx.commit()?;
+            Ok((plant, refunded))
+        })
+        .await
+    }
+
+    /// Remove a note: its author while the board is unlocked, or the room owner (`is_owner`) at any time.
+    /// Waters cast on it are refunded; returns the uids to refund.
+    pub async fn remove_plant(
+        &self,
+        room: &str,
+        plant_id: &str,
+        uid: &str,
+        is_owner: bool,
+    ) -> Result<Vec<String>, DbError> {
+        let (room, id, uid) = (room.to_owned(), plant_id.to_owned(), uid.to_owned());
+        self.run(move |c| {
+            let tx = c.transaction()?;
+            let locked: bool = tx.query_row("SELECT locked FROM rooms WHERE slug = ?1", params![room], |r| r.get(0))?;
+            let author: Option<String> = tx
+                .query_row("SELECT author_uid FROM plants WHERE id = ?1 AND room = ?2", params![id, room], |r| r.get(0))
+                .optional()?
+                .ok_or(DbError::NoSuchPlant)?;
+            let mine = author.as_deref() == Some(uid.as_str());
+            if !is_owner {
+                if !mine {
+                    return Err(DbError::NotAllowed);
+                }
+                if locked {
+                    return Err(DbError::Locked);
+                }
+            }
+            let refunded = refund_waters(&tx, &id)?;
+            tx.execute("DELETE FROM plants WHERE id = ?1", params![id])?;
+            tx.commit()?;
+            Ok(refunded)
+        })
+        .await
+    }
+
     /// `uid` waters a plant once. Only while the board is locked, never your own note, and at most as many
     /// waters in total as the room has plants (stacking several on one plant is fine).
     pub async fn water(&self, room: &str, plant_id: &str, uid: &str) -> Result<Watered, DbError> {
@@ -270,6 +353,17 @@ impl Db {
         })
         .await
     }
+}
+
+/// Delete every water cast on `plant_id` and return the uids who cast them (their budget is refunded).
+fn refund_waters(c: &Connection, plant_id: &str) -> Result<Vec<String>, DbError> {
+    let uids = {
+        let mut stmt = c.prepare("SELECT DISTINCT uid FROM water_log WHERE plant_id = ?1")?;
+        let rows = stmt.query_map(params![plant_id], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    c.execute("DELETE FROM water_log WHERE plant_id = ?1", params![plant_id])?;
+    Ok(uids)
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), DbError> {
@@ -391,6 +485,68 @@ mod tests {
 
         db.set_owner("r", BOB).await.unwrap();
         assert_eq!(db.join("r", ADA).await.unwrap().owner_uid, BOB);
+    }
+
+    #[tokio::test]
+    async fn edit_and_remove_rules_and_refunds() {
+        const ADA: &str = "ada-0000000000000000";
+        const BOB: &str = "bob-0000000000000000";
+        let db = Db::open_in_memory().unwrap();
+        db.join("r", ADA).await.unwrap();
+        let a = db.insert_plant("r", by(ADA, "ada's note")).await.unwrap();
+        let b = db.insert_plant("r", by(BOB, "bob's note")).await.unwrap();
+        let g2 = vec![0.25; 16];
+
+        // only the author edits, only while unlocked; waters reset, kind/text/genome replaced, slot kept
+        assert!(matches!(
+            db.edit_plant("r", &b.id, ADA, Kind::Weed, "hijack".into(), g2.clone(), vec![0.0; 384]).await,
+            Err(DbError::NotAllowed)
+        ));
+        assert!(matches!(
+            db.edit_plant("r", "nope", BOB, Kind::Weed, "x".into(), g2.clone(), vec![0.0; 384]).await,
+            Err(DbError::NoSuchPlant)
+        ));
+        let (e, refunded) = db
+            .edit_plant("r", &b.id, BOB, Kind::Weed, "bob rewrote it".into(), g2.clone(), vec![0.0; 384])
+            .await
+            .unwrap();
+        assert_eq!((e.text.as_str(), e.kind, e.slot, e.waters), ("bob rewrote it", Kind::Weed, b.slot, 0));
+        assert_eq!(e.genome, g2);
+        assert!(refunded.is_empty());
+
+        // waters are refunded when the note changes or goes away
+        db.set_locked("r", true).await.unwrap();
+        assert_eq!(db.water("r", &b.id, ADA).await.unwrap().used, 1);
+        assert!(matches!(
+            db.edit_plant("r", &b.id, BOB, Kind::Weed, "late".into(), g2.clone(), vec![0.0; 384]).await,
+            Err(DbError::Locked)
+        ));
+        // locked: the author can't remove either, a non-author never can, the owner can
+        assert!(matches!(db.remove_plant("r", &b.id, BOB, false).await, Err(DbError::Locked)));
+        assert!(matches!(db.remove_plant("r", &b.id, "eve-0000000000000000", false).await, Err(DbError::NotAllowed)));
+        let refunded = db.remove_plant("r", &b.id, ADA, true).await.unwrap();
+        assert_eq!(refunded, vec![ADA.to_owned()]);
+        assert_eq!(db.water_used_of("r", ADA).await.unwrap(), 0, "the spent water came back");
+        assert_eq!(db.plants("r").await.unwrap().len(), 1);
+        assert!(matches!(db.remove_plant("r", &b.id, ADA, true).await, Err(DbError::NoSuchPlant)));
+
+        // unlocked: the author removes their own note; edit also refunds
+        db.set_locked("r", false).await.unwrap();
+        let c = db.insert_plant("r", by(BOB, "another")).await.unwrap();
+        db.set_locked("r", true).await.unwrap();
+        db.water("r", &c.id, ADA).await.unwrap();
+        db.set_locked("r", false).await.unwrap();
+        let (_, refunded) =
+            db.edit_plant("r", &c.id, BOB, Kind::Seed, "better".into(), g2.clone(), vec![0.0; 384]).await.unwrap();
+        assert_eq!(refunded, vec![ADA.to_owned()]);
+        assert_eq!(db.water_used_of("r", ADA).await.unwrap(), 0);
+        db.remove_plant("r", &c.id, BOB, false).await.unwrap();
+        assert_eq!(
+            db.plants("r").await.unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec![a.id.as_str()]
+        );
+        // a new slot is (highest remaining slot + 1): slots order notes, they are not permanent ids
+        assert_eq!(db.insert_plant("r", by(BOB, "after")).await.unwrap().slot, 1);
     }
 
     #[tokio::test]

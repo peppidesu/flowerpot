@@ -34,6 +34,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub struct Event {
     pub except: Option<String>,
+    /// If set, only this peer receives the frame (e.g. a budget refund for one person).
+    pub only: Option<String>,
     pub json: Utf8Bytes,
 }
 
@@ -109,9 +111,31 @@ impl Room {
 
     /// Send `msg` to every subscriber except peer `except`.
     pub fn broadcast(&self, except: Option<&str>, msg: &ServerMsg) {
-        let ev = Arc::new(Event { except: except.map(str::to_owned), json: msg.to_json().into() });
+        let ev = Arc::new(Event { except: except.map(str::to_owned), only: None, json: msg.to_json().into() });
         // Err only means nobody is subscribed, which is fine.
         let _ = self.tx.send(ev);
+    }
+
+    /// Send `msg` to one connected peer only.
+    pub fn send_to(&self, peer_id: &str, msg: &ServerMsg) {
+        let ev = Arc::new(Event { except: None, only: Some(peer_id.to_owned()), json: msg.to_json().into() });
+        let _ = self.tx.send(ev);
+    }
+
+    /// Peer ids currently connected under a uid (a person may have several tabs open).
+    pub fn peers_of_uid(&self, uid: &str) -> Vec<String> {
+        lock(&self.presence).members.values().filter(|m| m.uid == uid).map(|m| m.peer.id.clone()).collect()
+    }
+
+    /// Stop spotlighting `plant_id` (it was removed). Returns whether anything changed.
+    pub fn clear_focus_if(&self, plant_id: &str) -> bool {
+        let mut p = lock(&self.presence);
+        if p.focus.as_deref() == Some(plant_id) {
+            p.focus = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Add a peer. Subscription, snapshot and the `peer_join` broadcast all happen under the presence lock so

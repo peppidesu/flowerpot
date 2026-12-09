@@ -15,6 +15,8 @@ export interface RoomApi extends RoomView {
   setTyping: (kind: Kind | null) => void;
   addPlant: (kind: Kind, text: string) => void;
   water: (id: string) => void;
+  editPlant: (id: string, kind: Kind, text: string) => void;
+  removePlant: (id: string) => void;
   react: (icon: ReactionIcon) => void;
   dismissReaction: (key: number) => void;
   dismissToast: (key: number) => void;
@@ -232,6 +234,8 @@ export function useRoom(room: string, name: string): RoomApi {
     setTyping,
     addPlant,
     water,
+    editPlant: (id, kind, text) => sendRef.current({ t: "edit_plant", id, kind, text }),
+    removePlant: (id) => sendRef.current({ t: "remove_plant", id }),
     react,
     dismissReaction: (key) => dispatch({ type: "reactionDone", key }),
     dismissToast: (key) => dispatch({ type: "toastDone", key }),

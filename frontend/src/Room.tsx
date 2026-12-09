@@ -13,9 +13,9 @@ import { Stage } from "./Stage";
 import { useRoom } from "./useRoom";
 import { clamp01, cleanName, copyText, initials, KIND_INFO, toMarkdown } from "./util";
 
-const KIND_ORDER: Record<Kind, number> = { flower: 0, weed: 1, seed: 2 };
+const KIND_ORDER: Record<Kind, number> = { weed: 0, flower: 1, seed: 2 };
 
-/** Order the owner walks through notes when presenting: flowers, then weeds, then seeds, oldest first. */
+/** Order the owner walks through notes when presenting: weeds, then flowers, then seeds, oldest first. */
 function presentationOrder(plants: ClientPlant[]): ClientPlant[] {
   return [...plants].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.slot - b.slot);
 }
@@ -171,6 +171,10 @@ export function Room({ room, name }: { room: string; name: string }) {
           onHover={setHoverId}
           onPick={onPickNote}
           onWater={tryWater}
+          canEdit={(plant) => !meta.locked && isMine(plant)}
+          canRemove={(plant) => isOwner || (!meta.locked && isMine(plant))}
+          onEdit={api.editPlant}
+          onRemove={api.removePlant}
         />
 
         <ul className="legend" aria-label="Garden counts">

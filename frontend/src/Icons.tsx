@@ -1,5 +1,5 @@
 /** Small ink-outline UI icons in the app's doodle style (see ReactionIcon for the same stroke language). */
-export type IconName = "lock" | "unlock" | "check" | "drop" | "crown" | "pencil" | "present" | "prev" | "next" | "close";
+export type IconName = "lock" | "unlock" | "check" | "drop" | "crown" | "pencil" | "present" | "prev" | "next" | "close" | "trash";
 
 export function Icon(props: { name: IconName; size?: number; fill?: string }) {
   // (defaults here, not in the parameter pattern: the React Compiler can't lower destructuring defaults)
@@ -52,6 +52,14 @@ export function Icon(props: { name: IconName; size?: number; fill?: string }) {
       )}
       {name === "prev" && <path d="M14.5 5.5 L8 12 L14.5 18.5" fill="none" strokeWidth="3" />}
       {name === "next" && <path d="M9.5 5.5 L16 12 L9.5 18.5" fill="none" strokeWidth="3" />}
+      {name === "trash" && (
+        <>
+          <path d="M4.5 7 H19.5" fill="none" />
+          <path d="M9 7 V4.5 H15 V7" fill="none" />
+          <path d="M6.5 7 L7.5 20 H16.5 L17.5 7 Z" />
+          <path d="M10.2 11 V16.5 M13.8 11 V16.5" fill="none" />
+        </>
+      )}
       {name === "close" && <path d="M6 6 L18 18 M18 6 L6 18" fill="none" strokeWidth="3" />}
     </svg>
   );

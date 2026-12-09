@@ -117,6 +117,16 @@ async fn recv_each(ws: &mut Ws, tags: &[&str]) -> Vec<Value> {
     got.into_iter().flatten().collect()
 }
 
+/// Receive the `plant_added` for the note with exactly this text (other people's notes are skipped).
+async fn recv_plant_with_text(ws: &mut Ws, text: &str) -> Value {
+    loop {
+        let p = recv_t(ws, "plant_added").await["plant"].clone();
+        if p["text"] == text {
+            return p;
+        }
+    }
+}
+
 /// Everything that arrives within `dur`.
 async fn drain(ws: &mut Ws, dur: Duration) -> Vec<Value> {
     let mut out = Vec::new();
@@ -489,5 +499,76 @@ async fn no_static_dir_gives_json_404() {
     let (status, _, body) = server.get("/").await;
     assert_eq!(status, 404);
     assert!(body.contains("\"error\""));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn edit_and_remove_notes() {
+    const ADA: &str = "ada-uid-000000000000";
+    const BOB: &str = "bob-uid-000000000000";
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::start(&dir.path().join("er.db"), None).await;
+    let mut a = server.ws_uid("edit-room", "Ada", ADA).await; // first in: the owner
+    recv_t(&mut a, "welcome").await;
+    let mut b = server.ws_uid("edit-room", "Bob", BOB).await;
+    recv_t(&mut b, "welcome").await;
+
+    send(&mut a, json!({ "t": "add_plant", "kind": "flower", "text": "Ada's flower" })).await;
+    let a_plant = recv_plant_with_text(&mut a, "Ada's flower").await;
+    send(&mut b, json!({ "t": "add_plant", "kind": "weed", "text": "The deploy pipeline is painfully slow" })).await;
+    let b_plant = recv_plant_with_text(&mut b, "The deploy pipeline is painfully slow").await;
+    let (a_id, b_id) = (a_plant["id"].as_str().unwrap().to_owned(), b_plant["id"].as_str().unwrap().to_owned());
+
+    // the author edits: text, kind and (re-embedded) genome change; slot and author stay; everyone is told
+    send(&mut b, json!({ "t": "edit_plant", "id": b_id, "kind": "seed", "text": "We should automate the changelog" }))
+        .await;
+    for ws in [&mut a, &mut b] {
+        let u = recv_t(ws, "plant_updated").await["plant"].clone();
+        assert_eq!(
+            (u["id"].as_str(), u["kind"].as_str(), u["slot"].clone()),
+            (Some(b_id.as_str()), Some("seed"), b_plant["slot"].clone())
+        );
+        assert_eq!(u["text"], "We should automate the changelog");
+        assert_ne!(u["genome"], b_plant["genome"], "the genome follows the new text");
+        assert_eq!(u["authorTag"], b_plant["authorTag"]);
+    }
+    // you can only edit your own note (even the owner), and invalid text is refused
+    send(&mut a, json!({ "t": "edit_plant", "id": b_id, "kind": "flower", "text": "hijacked" })).await;
+    assert!(recv_t(&mut a, "error").await["message"].as_str().unwrap().contains("your own"));
+    send(&mut b, json!({ "t": "edit_plant", "id": b_id, "kind": "seed", "text": "   " })).await;
+    assert_eq!(recv_t(&mut b, "error").await["t"], "error");
+    // a non-owner can't remove someone else's note; the owner can, even before locking
+    send(&mut b, json!({ "t": "remove_plant", "id": a_id })).await;
+    assert!(recv_t(&mut b, "error").await["message"].as_str().unwrap().contains("your own"));
+    send(&mut b, json!({ "t": "add_plant", "kind": "flower", "text": "Bob's second note" })).await;
+    let b2 = recv_plant_with_text(&mut b, "Bob's second note").await["id"].as_str().unwrap().to_owned();
+    send(&mut a, json!({ "t": "remove_plant", "id": b2 })).await;
+    for ws in [&mut a, &mut b] {
+        assert_eq!(recv_t(ws, "plant_removed").await, json!({ "t": "plant_removed", "id": b2 }));
+    }
+
+    // locked: authors can no longer edit or remove, but the owner can; a removal refunds the waters cast on it
+    // and clears the spotlight if that note was being presented
+    send(&mut a, json!({ "t": "lock", "locked": true })).await;
+    recv_t(&mut b, "room").await;
+    send(&mut b, json!({ "t": "edit_plant", "id": b_id, "kind": "seed", "text": "too late" })).await;
+    assert!(recv_t(&mut b, "error").await["message"].as_str().unwrap().contains("locked"));
+    send(&mut b, json!({ "t": "remove_plant", "id": b_id })).await;
+    assert!(recv_t(&mut b, "error").await["message"].as_str().unwrap().contains("locked"));
+    send(&mut b, json!({ "t": "water", "id": a_id })).await;
+    assert_eq!(recv_each(&mut b, &["plant_watered", "budget"]).await[1]["used"], 1);
+    send(&mut a, json!({ "t": "focus", "id": a_id })).await;
+    assert_eq!(recv_t(&mut b, "room").await["room"]["focus"], a_id.as_str());
+    // Ada (owner) removes her own watered, spotlighted note
+    send(&mut a, json!({ "t": "remove_plant", "id": a_id })).await;
+    assert_eq!(recv_t(&mut b, "plant_removed").await["id"], a_id.as_str());
+    let after = recv_each(&mut b, &["room", "budget"]).await;
+    assert_eq!(after[0]["room"]["focus"], Value::Null, "the spotlight ended");
+    assert_eq!(after[1]["used"], 0, "Bob's water came back");
+    // the owner can also remove someone else's note while locked
+    send(&mut a, json!({ "t": "remove_plant", "id": b_id })).await;
+    while recv_t(&mut a, "plant_removed").await["id"] != b_id.as_str() {} // (skips Ada's own earlier removal)
+    let (_, _, body) = server.get("/api/rooms/edit-room").await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["plants"], json!([]));
     server.shutdown().await;
 }

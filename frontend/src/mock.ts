@@ -52,9 +52,10 @@ export function startMock({ name, plants: count, deliver }: MockOpts): { send: (
     { id: "p3", name: "Lee", color: COLORS[2] },
   ];
   let slot = 0;
+  const initialPlants = new Map<string, Plant>(); // every live plant, so edits and removals can find them
   const makePlant = (kind: Kind, text: string, by: Peer): Plant => {
     const id = `mock-${slot}`;
-    return {
+    const plant: Plant = {
       id,
       kind,
       text,
@@ -65,6 +66,8 @@ export function startMock({ name, plants: count, deliver }: MockOpts): { send: (
       createdAt: Date.now() - (count - slot) * 60000,
       authorTag: by.id === "me" ? "mock-me" : `mock-${by.id}`,
     };
+    initialPlants.set(id, plant);
+    return plant;
   };
 
   const initial: Plant[] = [];
@@ -138,6 +141,18 @@ export function startMock({ name, plants: count, deliver }: MockOpts): { send: (
       used += 1;
       deliver({ t: "plant_watered", id: m.id, waters: w, by: you.id });
       deliver({ t: "budget", used });
+    } else if (m.t === "edit_plant") {
+      if (meta.locked) return deliver({ t: "error", message: "the board is locked: notes can't be edited" });
+      const old = initialPlants.get(m.id);
+      if (!old) return;
+      const next = { ...old, kind: m.kind, text: m.text.trim(), genome: fakeGenome(m.id + m.text), waters: 0 };
+      initialPlants.set(m.id, next);
+      waters.set(m.id, 0);
+      deliver({ t: "plant_updated", plant: next });
+    } else if (m.t === "remove_plant") {
+      if (!initialPlants.delete(m.id)) return;
+      waters.delete(m.id);
+      deliver({ t: "plant_removed", id: m.id });
     } else if (m.t === "done") {
       meta.done = m.done ? [...meta.done.filter((d) => d !== "me"), "me"] : meta.done.filter((d) => d !== "me");
       pushMeta();

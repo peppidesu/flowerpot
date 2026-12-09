@@ -182,7 +182,9 @@ async fn run_connection(state: AppState, slug: String, name: String, uid: String
             _ = async { let _ = shutdown.wait_for(|stop| *stop).await; } => break,
             ev = rx.recv() => match ev {
                 Ok(ev) => {
-                    if ev.except.as_deref() == Some(you.id.as_str()) {
+                    if ev.except.as_deref() == Some(you.id.as_str())
+                        || ev.only.as_deref().is_some_and(|only| only != you.id)
+                    {
                         continue;
                     }
                     if out.send(Message::Text(ev.json.clone())).await.is_err() {
@@ -253,6 +255,8 @@ struct Limits {
     reaction: RateLimiter,
     /// done / lock / focus / transfer
     control: RateLimiter,
+    /// edit / remove a note
+    edit: RateLimiter,
 }
 
 impl Limits {
@@ -263,6 +267,7 @@ impl Limits {
             typing: RateLimiter::new(30, RATE_WINDOW),
             reaction: RateLimiter::new(30, RATE_WINDOW),
             control: RateLimiter::new(30, RATE_WINDOW),
+            edit: RateLimiter::new(10, RATE_WINDOW),
         }
     }
 }
@@ -352,6 +357,32 @@ async fn handle_text(
                 tokio::spawn(transfer_task(state.clone(), Arc::clone(room), out.clone(), target));
             }
         }
+        ClientMsg::EditPlant { id, kind, text } => {
+            if id.len() > 64 {
+                return;
+            }
+            let text = match sanitize_text(&text) {
+                Ok(t) => t,
+                Err(e) => return send_error(out, e).await,
+            };
+            if room.is_locked() {
+                return send_error(out, "the board is locked: notes can't be edited").await;
+            }
+            if !limits.edit.check(now) {
+                return send_error(out, "slow down: too many edits").await;
+            }
+            tokio::spawn(edit_task(state.clone(), Arc::clone(room), uid.to_owned(), out.clone(), id, kind, text));
+        }
+        ClientMsg::RemovePlant { id } => {
+            if id.len() > 64 {
+                return;
+            }
+            if !limits.edit.check(now) {
+                return send_error(out, "slow down: too many changes").await;
+            }
+            let as_owner = room.is_owner(uid);
+            tokio::spawn(remove_task(state.clone(), Arc::clone(room), uid.to_owned(), as_owner, out.clone(), id));
+        }
         ClientMsg::AddPlant { kind, text } => {
             let text = match sanitize_text(&text) {
                 Ok(t) => t,
@@ -397,6 +428,84 @@ async fn add_plant_task(
         Err(e) => {
             tracing::error!("saving plant: {e}");
             send_error(&out, "could not save your note").await;
+        }
+    }
+}
+
+/// Tell everyone whose waters were refunded (their can just got fuller) their new total.
+async fn notify_budgets(state: &AppState, room: &Room, uids: Vec<String>) {
+    for uid in uids {
+        let used = state.db.water_used_of(&room.slug, &uid).await.unwrap_or(0);
+        for peer in room.peers_of_uid(&uid) {
+            room.send_to(&peer, &ServerMsg::Budget { used });
+        }
+    }
+}
+
+/// Map the database's refusal reasons to messages a person can act on.
+fn change_error(e: &DbError) -> &'static str {
+    match e {
+        DbError::Locked => "the board is locked: only the room owner can remove notes now",
+        DbError::NotAllowed => "you can only change your own notes",
+        DbError::NoSuchPlant => "no such note",
+        _ => "could not change that note",
+    }
+}
+
+async fn edit_task(
+    state: AppState,
+    room: Arc<Room>,
+    uid: String,
+    out: mpsc::Sender<Message>,
+    plant_id: String,
+    kind: Kind,
+    text: String,
+) {
+    let (genome, embedding) = match state.embed_text(text.clone()).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("embedding failed: {e}");
+            return send_error(&out, "could not process your note").await;
+        }
+    };
+    let _write = room.write_lock.lock().await;
+    match state.db.edit_plant(&room.slug, &plant_id, &uid, kind, text, genome, embedding).await {
+        Ok((plant, refunded)) => {
+            room.broadcast(None, &ServerMsg::PlantUpdated { plant });
+            notify_budgets(&state, &room, refunded).await;
+        }
+        Err(DbError::Locked) => send_error(&out, "the board was locked before your edit landed").await,
+        Err(e @ (DbError::NotAllowed | DbError::NoSuchPlant)) => send_error(&out, change_error(&e)).await,
+        Err(e) => {
+            tracing::error!("editing plant: {e}");
+            send_error(&out, "could not save your edit").await;
+        }
+    }
+}
+
+async fn remove_task(
+    state: AppState,
+    room: Arc<Room>,
+    uid: String,
+    as_owner: bool,
+    out: mpsc::Sender<Message>,
+    plant_id: String,
+) {
+    let _write = room.write_lock.lock().await;
+    match state.db.remove_plant(&room.slug, &plant_id, &uid, as_owner).await {
+        Ok(refunded) => {
+            room.broadcast(None, &ServerMsg::PlantRemoved { id: plant_id.clone() });
+            if room.clear_focus_if(&plant_id) {
+                room.broadcast_meta();
+            }
+            notify_budgets(&state, &room, refunded).await;
+        }
+        Err(e @ (DbError::Locked | DbError::NotAllowed | DbError::NoSuchPlant)) => {
+            send_error(&out, change_error(&e)).await;
+        }
+        Err(e) => {
+            tracing::error!("removing plant: {e}");
+            send_error(&out, "could not remove that note").await;
         }
     }
 }

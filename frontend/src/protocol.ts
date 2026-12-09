@@ -30,6 +30,8 @@ export type ServerMsg =
   | { t: "cursor"; id: string; x: number; y: number }
   | { t: "typing"; id: string; kind: Kind | null }
   | { t: "plant_added"; plant: Plant }
+  | { t: "plant_updated"; plant: Plant }
+  | { t: "plant_removed"; id: string }
   | { t: "plant_watered"; id: string; waters: number; by: string }
   | { t: "reaction"; id: string; icon: ReactionIcon; x: number; y: number }
   | { t: "error"; message: string };
@@ -40,6 +42,8 @@ export type ClientMsg =
   | { t: "typing"; kind: Kind | null }
   | { t: "add_plant"; kind: Kind; text: string }
   | { t: "water"; id: string }
+  | { t: "edit_plant"; id: string; kind: Kind; text: string }
+  | { t: "remove_plant"; id: string }
   | { t: "reaction"; icon: ReactionIcon; x: number; y: number }
   | { t: "done"; done: boolean }
   | { t: "lock"; locked: boolean }

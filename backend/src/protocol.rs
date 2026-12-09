@@ -140,6 +140,13 @@ pub enum ServerMsg {
     PlantAdded {
         plant: Plant,
     },
+    /// A note was edited (text and/or kind; the genome is recomputed, waters are cleared).
+    PlantUpdated {
+        plant: Plant,
+    },
+    PlantRemoved {
+        id: String,
+    },
     PlantWatered {
         id: String,
         waters: u32,
@@ -184,6 +191,16 @@ pub enum ClientMsg {
         text: String,
     },
     Water {
+        id: String,
+    },
+    /// Author only, while the board is unlocked.
+    EditPlant {
+        id: String,
+        kind: Kind,
+        text: String,
+    },
+    /// Author while unlocked; the room owner at any time.
+    RemovePlant {
         id: String,
     },
     Reaction {

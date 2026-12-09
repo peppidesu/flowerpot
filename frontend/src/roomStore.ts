@@ -137,6 +137,11 @@ function onMessage(s: RoomView, m: ServerMsg): RoomView {
       const peers = s.peers.map((p) => (p.name === m.plant.author.name && p.typing ? { ...p, typing: null } : p));
       return { ...s, plants, peers };
     }
+    case "plant_updated":
+      // text / kind / look changed, and the waters on it were cleared; keep its place in the pot
+      return { ...s, plants: s.plants.map((p) => (p.id === m.plant.id ? toClient(m.plant, false) : p)).sort((a, b) => a.slot - b.slot) };
+    case "plant_removed":
+      return { ...s, plants: s.plants.filter((p) => p.id !== m.id) };
     case "plant_watered":
       return {
         ...s,

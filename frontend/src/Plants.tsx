@@ -67,6 +67,42 @@ export function ariaLabelFor(p: ClientPlant, hint: string): string {
   return `${k.label} by ${p.author.name}: ${p.text}. ${p.waters} ${p.waters === 1 ? "water" : "waters"}. ${hint}.`;
 }
 
+const INK = "#2b2230";
+
+/**
+ * A little hand-drawn soil mound with grass blades at the plant's root. It is drawn over the bottom of the stem,
+ * so the plant visibly grows out of the soil instead of floating on top of it.
+ */
+function SoilBase({ width, kind, seed, fresh }: { width: number; kind: Kind; seed: string; fresh: boolean }) {
+  const flip = hash01(`flip${seed}`) > 0.5 ? -1 : 1;
+  const height = (width * 40) / 120;
+  const tuft = kind === "weed" ? "#8da04a" : "#4fbf6a";
+  return (
+    <svg
+      className={`soilBase ${fresh ? "fresh" : ""}`}
+      viewBox="-60 -26 120 40"
+      width={width}
+      height={height}
+      style={{ left: -width / 2, top: -height * 0.62 }}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <g transform={`scale(${flip} 1)`} strokeLinejoin="round" strokeLinecap="round">
+        <path d="M -52 6 Q -50 -8 -28 -11 Q -6 -17 16 -12 Q 44 -9 52 6 Q 0 16 -52 6 Z" fill="#8a5d3f" stroke={INK} strokeWidth="4" />
+        <ellipse cx="-24" cy="-1" rx="7" ry="3" fill="#a77a54" />
+        <ellipse cx="16" cy="1.5" rx="9" ry="3.2" fill="#6b4430" />
+        <circle cx="34" cy="-3" r="3" fill="#a77a54" />
+        <circle cx="-8" cy="4" r="2.2" fill="#6b4430" />
+        <g fill={tuft} stroke={INK} strokeWidth="3">
+          <path d="M -34 -8 Q -43 -22 -30 -31 Q -27 -18 -34 -8 Z" />
+          <path d="M 31 -9 Q 41 -21 52 -17 Q 44 -8 31 -9 Z" />
+          <path d="M -14 -14 Q -17 -27 -7 -31 Q -5 -21 -14 -14 Z" />
+        </g>
+      </g>
+    </svg>
+  );
+}
+
 export function PlantNode({ plant, place, reduced, onActivate, onDeactivate, onWater, hint, focused, dimmed }: PlantNodeProps) {
   const growth = useGrowth(plant.fresh, reduced);
   const justArrived = useJustArrived(plant.fresh);
@@ -125,6 +161,12 @@ export function PlantNode({ plant, place, reduced, onActivate, onDeactivate, onW
           </span>
         )}
       </div>
+      <SoilBase
+        width={Math.max(60, Math.min(180, place.size * waterScale * 0.58))}
+        kind={plant.kind}
+        seed={plant.id}
+        fresh={justArrived}
+      />
       {justArrived && (
         <div className="nameTagAnchor" style={{ translate: `${hx}px ${hy - place.size * waterScale * 0.25}px` }}>
           <span className="nameTag" style={{ background: plant.author.color }}>

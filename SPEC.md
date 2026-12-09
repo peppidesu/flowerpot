@@ -40,6 +40,12 @@ as people submit notes.
    budget grows if a note is added after an unlock). Several waters may go on one plant ("stacking"), but never on
    your own note. The count is persisted per `uid`, so a reload cannot refill the can.
 
+- **Editing and removing notes.** An author can edit (text and/or kind) or remove their own note, only while the
+  board is unlocked. The room owner can remove *any* note at any time (moderation) but cannot edit other people's text.
+  Editing re-runs the embedding, so the plant's genome (its look) follows the new text. Waters on an edited or removed
+  note are cleared and the voters' budgets refunded (each affected person gets a `budget` message). Removing the
+  spotlighted note ends the spotlight. Notes without a recorded author (from before authors existed) can only be
+  removed, by the owner.
 - **Owner** = the `uid` that first joined a new room (rooms from before owners existed are adopted by their next
   joiner). Persisted. The owner can `transfer_owner` to any connected peer. If the owner is not connected, nobody
   can lock/focus until they return.
@@ -125,6 +131,8 @@ interface RoomState { room: string; plants: Plant[] }   // ordered by slot
 { t: "typing",   id: string, kind: Kind | null }              // peer started/stopped composing a note (null = stopped)
 { t: "plant_added",   plant: Plant }                          // broadcast to ALL peers incl. author
 { t: "plant_watered", id: string, waters: number, by: string /* peer id */ }
+{ t: "plant_updated", plant: Plant }                           // edited: new text/kind/genome, waters reset to 0, same slot
+{ t: "plant_removed", id: string }
 { t: "reaction", id: string, icon: string, x: number, y: number }   // transient, relayed to ALL incl. sender
 { t: "error", message: string }                               // e.g. rate limit / validation; connection stays open
 ```
@@ -136,6 +144,8 @@ interface RoomState { room: string; plants: Plant[] }   // ordered by slot
 { t: "typing", kind: Kind | null }
 { t: "add_plant", kind: Kind, text: string }   // server validates, embeds, persists, broadcasts plant_added
 { t: "water", id: string }              // only while locked; not your own note; at most (#plants) in total
+{ t: "edit_plant", id: string, kind: Kind, text: string }   // author only, unlocked
+{ t: "remove_plant", id: string }                            // author (unlocked) or owner (any time)
 { t: "done", done: boolean }
 { t: "lock", locked: boolean }          // owner only
 { t: "focus", id: string | null }       // owner only: spotlight a plant for everyone
@@ -144,7 +154,7 @@ interface RoomState { room: string; plants: Plant[] }   // ordered by slot
 ```
 
 Presence is in-memory only. Room broadcast uses per-room tokio broadcast channels (or equivalent).
-Limits: text ≤ 280 chars, ≤ 3 `add_plant` per 10 s per connection, ≤ 20 `water` per 10 s, ≤ 30 done/lock/focus/transfer per 10 s, max 64 peers per room, max 500 plants per room.
+Limits: text ≤ 280 chars, ≤ 3 `add_plant` per 10 s per connection, ≤ 20 `water` per 10 s, ≤ 30 done/lock/focus/transfer per 10 s, ≤ 10 edit/remove per 10 s, max 64 peers per room, max 500 plants per room.
 Embedding runs off the async executor (spawn_blocking). The embedder is loaded once at startup and shared.
 
 ## SQLite
